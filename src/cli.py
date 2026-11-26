@@ -51,7 +51,7 @@ class CLI:
         # main arg parser
         parser = ArgumentParser()
         # flag for a gui mode in the future
-        parser.add_argument("--gui", action="store_true")
+        parser.add_argument("--tray", action="store_true")
         parser.add_argument("--username", "-u", help="Username")
         subparsers = parser.add_subparsers(dest="cmd")
 

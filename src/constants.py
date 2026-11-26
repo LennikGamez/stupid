@@ -1,7 +1,7 @@
 from logging import getLogger
 from os import environ as env
 from os import path, makedirs, pardir
-from platformdirs import user_data_dir
+from platformdirs import user_data_dir, user_runtime_dir
 
 logger = getLogger(__name__)
 
@@ -30,6 +30,9 @@ def print_indent(string, indent: int):
 
 def get_path_level(p) -> int:
     return len(path.split(p))
+
+def get_runtime_dir() -> str:
+    return user_runtime_dir(appname="stupid", appauthor=False)
 
 def get_app_dir() -> str:
     debug_mode = env.get("DEBUG", default="True") == "True"
