@@ -1,6 +1,6 @@
 from logging import getLogger
 from os import path
-from typing import Sequence
+from typing import Sequence, Callable
 
 import keyring
 from pathvalidate import sanitize_filename
@@ -12,7 +12,7 @@ from api_navigator import ApiNavigator
 from errors import NoUserFoundError, NoCoursesInDirectoryError, NoSemestersFoundError
 from models.courses import Course
 from models.files import File
-from models.runtime_types import ResState, BulkResult, ModelAddChangeResult
+from models.runtime_types import ResState, BulkResult, ModelAddChangeResult, Progress
 from models.secrets_fallback import SecretsFallback
 from models.semesters import Semester
 from models.users import User
@@ -243,7 +243,11 @@ class StupidCore:
 
 
 
-    def sync_files(self, courses: Sequence[Course] | None = None, semesters: Sequence[Semester] | None = None, pre_gen_dirs: bool = False, ) -> BulkResult[File]:
+    def sync_files(self, courses: Sequence[Course] | None = None, semesters: Sequence[Semester] | None = None,
+                   on_course_progress: Callable[[Progress[Course]], None] | None = None,
+                   on_file_progress: Callable[[Progress[File]], None] | None = None,
+                   pre_gen_dirs: bool = False,
+                   ) -> BulkResult[File]:
         user = self.__get_user()
         if not courses:
             if not semesters:
@@ -255,5 +259,9 @@ class StupidCore:
         with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as session:
             nav = ApiNavigator(session, self.engine)
             for c in courses:
+                if on_course_progress:
+                    on_course_progress(Progress(0, 0, c.name, False))
                 nav.sync_files_by_course(c, pre_gen_dir_no_file_download=pre_gen_dirs)
+
+        return BulkResult(success=ResState.WIN)
     # endregion
