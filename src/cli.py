@@ -9,7 +9,8 @@ from urllib.parse import urlparse
 from sqlalchemy import Engine, asc
 from tabulate import tabulate
 
-from core import StupidCore, ResState
+from core import StupidCore
+from models.runtime_types import ResState
 from models.courses import Course
 from models.users import User
 from web_session_manager import WebSessionManager

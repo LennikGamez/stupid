@@ -1,8 +1,6 @@
-import enum
-from dataclasses import dataclass, field
 from logging import getLogger
 from os import path
-from typing import Optional, Sequence
+from typing import Sequence
 
 import keyring
 from pathvalidate import sanitize_filename
@@ -14,6 +12,7 @@ from api_navigator import ApiNavigator
 from errors import NoUserFoundError, NoCoursesInDirectoryError, NoSemestersFoundError
 from models.courses import Course
 from models.files import File
+from models.runtime_types import ResState, BulkResult, ModelAddChangeResult
 from models.secrets_fallback import SecretsFallback
 from models.semesters import Semester
 from models.users import User
@@ -21,43 +20,6 @@ from web_session_manager import WebSessionManager
 
 logger = getLogger(__name__)
 
-class ResState(enum.Enum):
-    WIN = "SUCCESS"
-    PART = "PARTIAL"
-    FAIL = "FAILED"
-
-class FileSyncMode(enum.Enum):
-    ALL = "ALL"
-    HERE = "HERE"
-    LIST = "LIST"
-
-@dataclass
-class Progress[T: (File, Course, Semester)]:
-    step: int
-    total: int
-    message: str
-    is_error: bool = False
-
-@dataclass
-class SyncItem[T: (File, Course, Semester, User)]:
-    item: T
-
-class SyncFailedItem[T: (File, Course, Semester, User)]:
-    item: T
-    error_msg: str
-
-@dataclass
-class BulkResult[T: (File, Course, Semester, User)]:
-    success: ResState
-    items: Sequence[T] = field(default_factory=list)
-    failed_items: list[SyncFailedItem[T]] = field(default_factory=list)
-    errors: list[Exception] = field(default_factory=list)
-
-@dataclass
-class ModelAddChangeResult[T]:
-    success: ResState
-    item: Optional[T] = None
-    errors: list[Exception] = field(default_factory=list)
 
 class StupidCore:
     def __init__(self, engine: Engine, executing_username: str | None) -> None:
@@ -167,7 +129,7 @@ class StupidCore:
 
         self.__set_keyring_pass(str(user_id), password)
         check_pass = self.__get_keyring_pass(str(user_id))
-        return ModelAddChangeResult(success=ResState.WIN if check_pass == password else ResState.FAIL )
+        return ModelAddChangeResult(success=ResState.WIN if check_pass == password else ResState.FAIL)
 
     # ColumnElement[bool] = true() produces a filter which selects everything
     def get_users(self, query_filter: ColumnElement[bool] = true()) -> BulkResult[User]:
