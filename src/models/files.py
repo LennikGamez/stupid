@@ -1,7 +1,7 @@
-from pathvalidate import sanitize_filename, sanitize_filepath
 from sqlalchemy import ForeignKey, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from constants import safe_filename, safe_filepath
 from models.courses import Course
 from models.database import DataBase
 from datetime import datetime
@@ -33,8 +33,8 @@ class File(DataBase):
 
     @property
     def file_dir(self):
-        return path.abspath(path.join(self.course.user.sync_dir, sanitize_filename(self.course.semester.name, replacement_text="_"), sanitize_filename(self.course.effective_name, replacement_text="_"), sanitize_filepath(self.subdir, replacement_text="_")))
+        return path.abspath(path.join(self.course.user.sync_dir, safe_filename(self.course.semester.name), safe_filename(self.course.effective_name), safe_filepath(self.subdir)))
 
     @property
     def file_path(self):
-        return path.join(str(self.file_dir), sanitize_filename(self.name, replacement_text="_"))
+        return path.join(str(self.file_dir), safe_filename(self.name))
