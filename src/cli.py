@@ -1,4 +1,3 @@
-from pathvalidate import sanitize_filename
 from collections import defaultdict
 from argparse import ArgumentParser, Namespace
 from getpass import getpass
@@ -12,6 +11,7 @@ from sqlalchemy.orm import Session as dbSession
 from tabulate import tabulate
 
 from api_navigator import ApiNavigator
+from constants import safe_filename
 from models.courses import Course
 from models.secrets_fallback import SecretsFallback
 from models.semesters import Semester
@@ -277,7 +277,7 @@ class CLI:
                         exit()
                     semesters = session.query(Semester).filter(Semester.user_id == user.id).all()
                     for semester in semesters:
-                        if sanitize_filename(semester.name, replacement_text="_") == i:
+                        if safe_filename(semester.name) == i:
                             with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as wsm:
                                 nav = ApiNavigator(wsm, self.engine)
                                 nav.sync_files_by_semester(semester)

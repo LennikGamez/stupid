@@ -8,10 +8,10 @@ Create Date: 2026-11-11 22:44:50.808610
 from typing import Sequence, Union
 from os import path
 from datetime import datetime, timezone
-from pathvalidate import sanitize_filename, sanitize_filepath
 from alembic import op
 import sqlalchemy as sa
 
+from constants import safe_filename, safe_filepath
 
 # revision identifiers, used by Alembic.
 revision: str = '76fd2a92db3b'
@@ -94,10 +94,10 @@ def upgrade() -> None:
                 for f_id, f_name, f_sub_dir in d_files:
                     c_effective_name = c_display_name or c_name
                     file_dir = path.abspath(path.join(u_sync_dir,
-                                                      sanitize_filename(s_name, replacement_text="_"),
-                                                      sanitize_filename(c_effective_name, replacement_text="_"),
-                                                      sanitize_filepath(f_sub_dir, replacement_text="_")))
-                    file_path = path.join(str(file_dir), sanitize_filename(f_name, replacement_text="_"))
+                                                      safe_filename(s_name),
+                                                      safe_filename(c_effective_name),
+                                                      safe_filepath(f_sub_dir)))
+                    file_path = path.join(str(file_dir), safe_filename(f_name))
 
                     f_last_download_dt = None
 
