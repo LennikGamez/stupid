@@ -132,6 +132,7 @@ class ApiNavigator:
         return True
 
     def _download_file(self, file: File, **kwargs) -> bool:
+        # same as: file.last_download_dt and not (file.last_download_dt < file.chdate) and path.exists(file.file_path)
         if not (not file.last_download_dt or file.last_download_dt < file.chdate or not path.exists(file.file_path)):
             return False # file does not need to be downloaded
 
@@ -148,8 +149,8 @@ class ApiNavigator:
                     f.write(response.content)
 
                 with dbSession(self.engine) as session:
+                    file = session.merge(file)
                     file.last_download_dt = file.chdate
-                    session.merge(file)
                     session.commit()
 
             return True
