@@ -261,7 +261,7 @@ class StupidCore:
             for c in courses:
                 if on_course_progress:
                     on_course_progress(Progress(0, 0, c.name, False))
-                nav.sync_files_by_course(c, pre_gen_dir_no_file_download=pre_gen_dirs)
+                nav.sync_files_by_course(c, on_file_progress=on_file_progress, pre_gen_dir_no_file_download=pre_gen_dirs)
 
         return BulkResult(success=ResState.WIN)
     # endregion

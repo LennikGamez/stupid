@@ -12,20 +12,15 @@ class ResState(enum.Enum):
     WIN = "SUCCESS"
     PART = "PARTIAL"
     FAIL = "FAILED"
-
-
-class FileSyncMode(enum.Enum):
-    ALL = "ALL"
-    HERE = "HERE"
-    LIST = "LIST"
+    IGN = "IGNORED"
 
 
 @dataclass
 class Progress[T: (File, Course, Semester)]:
     step: int
     total: int
-    message: str
-    is_error: bool = False
+    item: T | None
+    error: Exception | None
 
 
 @dataclass

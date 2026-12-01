@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session as dbSession
 from sqlalchemy import Engine
 from sqlalchemy.dialects.sqlite import insert
 from datetime import datetime
+from typing import Callable
 
 from models.courses import Course
 from models.semesters import Semester
@@ -252,7 +253,7 @@ class ApiNavigator:
                             print_indent(f"{file.name} \u2713", level)
 
 
-    def sync_files_by_course(self, course: Course, **kwargs):
+    def sync_files_by_course(self, course: Course, file_progress: Callable[[File], None] | None = None, **kwargs):
         root_folder_res = self.wsm.get(ROOT_FOLDER_FOLDERS(course.stud_id, 1000000))
         root_json = root_folder_res.json()
         if root_json.get("data") is None:
@@ -265,31 +266,3 @@ class ApiNavigator:
 
         print("\n", course.effective_name)
         self._clone_folder(course, root_json.get("data"), **kwargs)
-
-    def sync_files_by_semester(self, semester: Semester, **kwargs):
-        with dbSession(self.engine) as session:
-            courses_in_semester = session.query(Course).filter(Course.user_id == self.wsm.user.id).filter(Course.semester_id == semester.id).all()
-            for course in courses_in_semester:
-                self.sync_files_by_course(course, **kwargs)
-
-    def sync_files(self, **kwargs):
-        # get relevant courses
-        sync_all_semesters = kwargs.get("sync_all_semesters", True)
-            
-        with dbSession(self.engine) as session:
-            if sync_all_semesters:
-                print("Syncing all Semesters...")
-                courses = session.query(Course).filter(Course.user_id == self.wsm.user.id).all()
-            else:
-                print("Syncing only current Semester")
-                current_semester_res = session.query(Semester).filter(Semester.current == True).first()
-                if not current_semester_res:
-                    raise Exception("No current Semester was found!")
-
-                current_semester = current_semester_res
-                courses = session.query(Course).filter(Course.user_id == self.wsm.user.id).filter(Course.semester_id == current_semester.id).all()
-                
-
-        # sync every course
-        for course in courses:
-            self.sync_files_by_course(course, **kwargs)

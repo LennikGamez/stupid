@@ -10,6 +10,7 @@ from sqlalchemy import Engine, asc
 from tabulate import tabulate
 
 from core import StupidCore
+from models.files import File
 from models.runtime_types import ResState, Progress
 from models.courses import Course
 from models.users import User
@@ -162,8 +163,11 @@ class CLI:
             logger.error("User not found!")
 
     def files_sync(self):
-        def course_progress(p: Progress[Course]):
-            print(f"now syncing: {p.message}")
+        def course_progress(p: Progress[Course]) -> None:
+            print(f"now syncing: {p.item.name}")
+
+        def file_progress(p: Progress[File]) -> None:
+            print()
 
         if self.cmd.here:
             courses = self.core.get_courses_by_directory(getcwd()).items
