@@ -1,10 +1,11 @@
 import logging
-from sqlalchemy.orm import Session as dbSession
-from sqlalchemy import Engine
-from sqlalchemy.dialects.sqlite import insert
 from datetime import datetime
+from typing import Callable, Sequence
+
+from sqlalchemy import inspect
 
 from models.courses import Course
+from models.runtime_types import BulkResult, Progress, ModelAddChangeResult
 from models.semesters import Semester
 from models.files import File
 from web_session_manager import WebSessionManager
@@ -14,11 +15,10 @@ logger = logging.getLogger(__name__)
 
 
 class ApiNavigator:
-    def __init__(self, wsm: WebSessionManager, engine: Engine ):
+    def __init__(self, wsm: WebSessionManager):
         self.wsm = wsm
-        self.engine = engine
 
-    def fetch_semester_data(self):
+    def fetch_semester_data(self) -> dict[str, dict]:
         semester_list = self.wsm.get(SEMESTER_LIST).json().get("data")
 
         semesters = {semester.get("id"): {
@@ -41,97 +41,67 @@ class ApiNavigator:
         return json_data.get("data").get("id") # stud_id
 
 
-    def _relate_course_object_and_semester(self, course_obj: dict, semester_id, session: dbSession):
+    def _relate_course_object_and_semester(self, course_obj: dict, semester_id):
         course_obj["semester_id"] = semester_id
 
-    def _get_semesters_in_db(self, session) -> dict[str, int]:
-        # extract all semester stud_ids from the database
-        semesters_in_db = session.query(Semester).all()
-        return {semester.stud_id: semester.id for semester in semesters_in_db}
-
-    def get_course_list_for_user(self):
+    def get_course_list_for_user(self,
+                                    get_db_semesters: Callable[[], BulkResult[Semester]],
+                                    upsert_semester: Callable[[dict], BulkResult[Semester]],
+                                    upsert_courses: Callable[[list[dict]], BulkResult[Course]],
+                                 ):
         if self.wsm.user.stud_id is None:
             raise Exception("stud ID missing")
         res = self.wsm.get(COURSE_LIST(self.wsm.user.stud_id))
         course_api_data = res.json().get("data")
 
+        # prepare variable only fetch the actual data if at least one course requires it
+        semesters_endpoint_data = {}
+        # extract all semester stud_ids from the database
+        semesters_in_db = get_db_semesters().items
+        db_semester_stud_ids_ids = {semester.stud_id: semester.id for semester in semesters_in_db}
+        courses = []
+        for course in course_api_data:
 
-        with dbSession(self.engine) as session:
-            # prepare variable only fetch the actual data if at least one course requires it
-            semesters_endpoint_data = {}
-            # extract all semester stud_ids from the database
-            db_semester_stud_ids_ids = self._get_semesters_in_db(session)
-            courses = []
-            for course in course_api_data:
-
-                c = {
-                    "stud_id": course.get("id"),
-                    "name": course.get("attributes").get("title"),
-                    "user_id": self.wsm.user.id
-                }
-
-                
-                start_semester_stud_id = course.get("relationships").get("start-semester").get("data").get("id")
-                # check for each course if its start-semester is already in the database
-                if start_semester_stud_id in db_semester_stud_ids_ids.keys():
-                    # print("Semester is already known", start_semester_stud_id, ": ", db_semester_stud_ids[start_semester_stud_id])
-                    self._relate_course_object_and_semester(c, db_semester_stud_ids_ids[start_semester_stud_id], session)
-                else:
-                    if not semesters_endpoint_data:
-                        print("Fetching Semester list...")
-                        semesters_endpoint_data = self.fetch_semester_data()
-
-                    if not start_semester_stud_id in semesters_endpoint_data.keys():
-                        print("start semester does not exist")
-                        return
-
-                    # print("Inserting new Semester into database with stud_id: ", start_semester_stud_id)
-                    try:
-                        sql_stmt = insert(Semester).values(semesters_endpoint_data[start_semester_stud_id]).on_conflict_do_nothing(
-                            index_elements=["stud_id"],
-                        ).returning(Semester)
-                        session.execute(sql_stmt)
-                        session.commit()
-                        logger.info(
-                            f"Successfully inserted/updated 1 semester"
-                        )
-
-                    except Exception as e:
-                        session.rollback()
-                        logger.error(e)
+            c = {
+                "stud_id": course.get("id"),
+                "name": course.get("attributes").get("title"),
+                "user_id": self.wsm.user.id
+            }
 
 
-                    # get updated semester list
-                    db_semester_stud_ids_ids = self._get_semesters_in_db(session)
-                    self._relate_course_object_and_semester(c, db_semester_stud_ids_ids[start_semester_stud_id], session)
+            start_semester_stud_id = course.get("relationships").get("start-semester").get("data").get("id")
+            # check for each course if its start-semester is already in the database
+            if start_semester_stud_id in db_semester_stud_ids_ids.keys():
+                # print("Semester is already known", start_semester_stud_id, ": ", db_semester_stud_ids[start_semester_stud_id])
+                self._relate_course_object_and_semester(c, db_semester_stud_ids_ids[start_semester_stud_id])
+            else:
+                if not semesters_endpoint_data:
+                    print("Fetching Semester list...")
+                    semesters_endpoint_data = self.fetch_semester_data()
 
-                courses.append(c)
-                    
-       
-            # insert courses
-            try:
-                sql_stmt = insert(Course).values(courses)
-                sql_stmt = sql_stmt.on_conflict_do_update(
-                    index_elements=["user_id", "stud_id"],
-                    set_=dict(
-                        name=sql_stmt.excluded.name,
-                        semester_id=sql_stmt.excluded.semester_id,
-                    )
-                )
-                session.execute(sql_stmt)
-                session.commit()
-                logger.info(
-                    f"Successfully inserted/updated {len(courses)} courses"
-                )
+                if not start_semester_stud_id in semesters_endpoint_data.keys():
+                    print("start semester does not exist")
+                    return
 
-            except Exception as e:
-                session.rollback()
-                logger.error(e)
-                logger.error(e.args)
+                # print("Inserting new Semester into database with stud_id: ", start_semester_stud_id)
+                upsert_semester(semesters_endpoint_data[start_semester_stud_id])
+
+
+                # get updated semester list
+                semesters_in_db = get_db_semesters().items
+                db_semester_stud_ids_ids = {semester.stud_id: semester.id for semester in semesters_in_db}
+                self._relate_course_object_and_semester(c, db_semester_stud_ids_ids[start_semester_stud_id])
+
+            courses.append(c)
+
+
+        # insert courses
+        upsert_courses(courses)
 
         return True
 
-    def _download_file(self, file: File, **kwargs) -> bool:
+    def _download_file(self, file: File,file_mark_downloaded: Callable[[File], ModelAddChangeResult[File]], pre_gen_dirs: bool) -> bool:
+        # same as: file.last_download_dt and not (file.last_download_dt < file.chdate) and path.exists(file.file_path)
         if not (not file.last_download_dt or file.last_download_dt < file.chdate or not path.exists(file.file_path)):
             return False # file does not need to be downloaded
 
@@ -139,18 +109,14 @@ class ApiNavigator:
             if not path.exists(file.file_dir):
                 makedirs(file.file_dir)
 
-            if not "pre_gen_dir_no_file_download" in kwargs.keys() or not kwargs["pre_gen_dir_no_file_download"]:
+            if not pre_gen_dirs:
 
                 response = self.wsm.get(file.download_url)
 
 
                 with open(file.file_path, "wb") as f:
                     f.write(response.content)
-
-                with dbSession(self.engine) as session:
-                    file.last_download_dt = file.chdate
-                    session.merge(file)
-                    session.commit()
+                file_mark_downloaded(file)
 
             return True
 
@@ -159,7 +125,13 @@ class ApiNavigator:
 
             return False
         
-    def _clone_folder(self, course: Course, all_folders_flat, **kwargs):
+    def _clone_folder(self, course: Course,
+                      all_folders_flat,
+                      files_pre_update: Callable[[list[dict]], BulkResult[File]],
+                      file_mark_downloaded: Callable[[File], ModelAddChangeResult[File]],
+                      pre_gen_dirs: bool,
+                      on_file_progress: Callable[[Progress[File]], None] | None = None,
+                      ):
         folders = [{
             "id": f.get("id"),
             "name": f.get("attributes").get("name"),
@@ -198,60 +170,43 @@ class ApiNavigator:
 
         if len(files) < 1:
             return
-        with dbSession(self.engine) as session:
-            try:
-                sql_stmt = insert(File)
-                sql_stmt = (
-                    sql_stmt
-                    .values(files)
-                    .on_conflict_do_update(
-                        index_elements=["course_id", "stud_id"],
-                        set_={
-                            "name": sql_stmt.excluded.name,
-                            "subdir": sql_stmt.excluded.subdir,
-                            "chdate": sql_stmt.excluded.chdate,
-                            "download_url": sql_stmt.excluded.download_url,
-                        }
-                    )
-                    .returning(File)
-                )
-
-                res = session.execute(sql_stmt)
-
-                res_files = res.scalars().all()
-
-                session.commit()
-
-            except Exception as e:
-                session.rollback()
-                logger.error(e)
-                raise Exception("File insertion failed!", e)
 
 
-            # group files and subdirectories
-            grouped = {}
-            for f in res_files:
-                if not f.subdir in grouped:
-                    grouped[f.subdir] = []
-                grouped[f.subdir] += [f]
-
-            for subdir, files in grouped.items():
-                level = get_path_level(subdir)
-                downloaded_any = True
-                for file in files:
-                    downloaded = self._download_file(file, **kwargs)
-                    if downloaded:
-                        if downloaded_any:
-                            # print subdir once
-                            if subdir:
-                                print_indent(f"{subdir}{' \u2713' if "pre_gen_dir_no_file_download" in kwargs.keys() and kwargs["pre_gen_dir_no_file_download"] else ''}", level)
-                                level += 1
-                            downloaded_any = False
-                        if not "pre_gen_dir_no_file_download" in kwargs.keys() or not kwargs["pre_gen_dir_no_file_download"]:
-                            print_indent(f"{file.name} \u2713", level)
+        res_files: Sequence[File] = files_pre_update(files).items
 
 
-    def sync_files_by_course(self, course: Course, **kwargs):
+        # group files and subdirectories
+        grouped = {}
+        for f in res_files:
+            if not f.subdir in grouped:
+                grouped[f.subdir] = []
+            grouped[f.subdir] += [f]
+
+        for subdir, files in grouped.items():
+            level = get_path_level(subdir)
+            downloaded_any = True
+            for file in files:
+                downloaded = self._download_file(file, file_mark_downloaded, pre_gen_dirs)
+                if downloaded:
+                    if downloaded_any:
+                        # print subdir once
+                        if subdir:
+                            if on_file_progress:
+                                on_file_progress(Progress(not pre_gen_dirs, subdir, depth=level))
+                            level += 1
+                        downloaded_any = False
+                    if not pre_gen_dirs:
+                        if on_file_progress:
+                            on_file_progress(Progress(not pre_gen_dirs, file, depth=level))
+
+
+
+    def sync_files_by_course(self, course: Course,
+                                files_pre_update: Callable[[list[dict]], BulkResult[File]],
+                                file_mark_downloaded: Callable[[File], ModelAddChangeResult[File]],
+                                pre_gen_dirs: bool = False,
+                                on_file_progress: Callable[[Progress[File]], None] | None = None,
+                             ):
         root_folder_res = self.wsm.get(ROOT_FOLDER_FOLDERS(course.stud_id, 1000000))
         root_json = root_folder_res.json()
         if root_json.get("data") is None:
@@ -263,32 +218,4 @@ class ApiNavigator:
             return
 
         print("\n", course.effective_name)
-        self._clone_folder(course, root_json.get("data"), **kwargs)
-
-    def sync_files_by_semester(self, semester: Semester, **kwargs):
-        with dbSession(self.engine) as session:
-            courses_in_semester = session.query(Course).filter(Course.user_id == self.wsm.user.id).filter(Course.semester_id == semester.id).all()
-            for course in courses_in_semester:
-                self.sync_files_by_course(course, **kwargs)
-
-    def sync_files(self, **kwargs):
-        # get relevant courses
-        sync_all_semesters = kwargs.get("sync_all_semesters", True)
-            
-        with dbSession(self.engine) as session:
-            if sync_all_semesters:
-                print("Syncing all Semesters...")
-                courses = session.query(Course).filter(Course.user_id == self.wsm.user.id).all()
-            else:
-                print("Syncing only current Semester")
-                current_semester_res = session.query(Semester).filter(Semester.current == True).first()
-                if not current_semester_res:
-                    raise Exception("No current Semester was found!")
-
-                current_semester = current_semester_res
-                courses = session.query(Course).filter(Course.user_id == self.wsm.user.id).filter(Course.semester_id == current_semester.id).all()
-                
-
-        # sync every course
-        for course in courses:
-            self.sync_files_by_course(course, **kwargs)
+        self._clone_folder(course, root_json.get("data"), on_file_progress=on_file_progress, files_pre_update=files_pre_update, file_mark_downloaded=file_mark_downloaded, pre_gen_dirs=pre_gen_dirs)

@@ -1,6 +1,9 @@
+import unicodedata
 from logging import getLogger
 from os import environ as env
 from os import path, makedirs, pardir
+
+from pathvalidate import sanitize_filename, sanitize_filepath
 from platformdirs import user_data_dir, user_runtime_dir
 
 logger = getLogger(__name__)
@@ -20,6 +23,16 @@ ROOT_FOLDER_FOLDERS = lambda course_id, page_limit: path.join(API_VERSION, f"cou
 FILE_REFS_FLAT = lambda course_id, page_limit: path.join(API_VERSION, f"courses/{course_id}/file-refs?page[limit]={page_limit}")
 COURSE_LIST = lambda user_id: path.join(API_VERSION, f"users/{user_id}/courses")
 SEMESTER_LIST = path.join(API_VERSION, "semesters")
+
+def safe_filename(name: str) -> str:
+    name = unicodedata.normalize("NFC", name)
+    name = sanitize_filename(name, replacement_text="_")
+    return name
+
+def safe_filepath(name: str) -> str:
+    name = unicodedata.normalize("NFC", name)
+    name = sanitize_filepath(name, replacement_text="_")
+    return name
 
 def print_indent(string, indent: int):
     # unicode = "\u02ea" # 

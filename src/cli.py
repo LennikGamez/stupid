@@ -1,20 +1,19 @@
-from pathvalidate import sanitize_filename
-from collections import defaultdict
 from argparse import ArgumentParser, Namespace
+from collections import defaultdict
 from getpass import getpass
 from logging import getLogger
 from os import path, pardir, makedirs, getcwd
+from typing import Sequence
 from urllib.parse import urlparse
 
-import keyring
-from sqlalchemy import Engine, update, asc
-from sqlalchemy.orm import Session as dbSession
+from sqlalchemy import Engine, asc
 from tabulate import tabulate
 
-from api_navigator import ApiNavigator
+from constants import print_indent
+from core import StupidCore
+from models.files import File
+from models.runtime_types import ResState, Progress
 from models.courses import Course
-from models.secrets_fallback import SecretsFallback
-from models.semesters import Semester
 from models.users import User
 from web_session_manager import WebSessionManager
 
@@ -45,6 +44,7 @@ class CLI:
         # database engine as attribute
         self.engine: Engine = engine
         self.cmd: Namespace = cmd
+        self.core = StupidCore(self.engine, self.cmd.username)
     @staticmethod
     def parse_args() -> Namespace:
         """this static method parses the given command line arguments and returns a corresponding Namespace object"""
@@ -80,64 +80,11 @@ class CLI:
 
         return parser.parse_args()
 
-    def __get_current_semester(self) -> Semester | None:
-        with dbSession(self.engine) as session:
-            return session.query(Semester).filter(Semester.current == True).first()
 
-    def __get_user(self) -> User:
-
-        with dbSession(self.engine) as session:
-            if self.cmd.username:
-                user = session.query(User).filter(User.username == self.cmd.username).first()
-            else:
-                logger.info("no user specified - trying to get favorite user")
-                user = session.query(User).filter(User.is_favorite == True).first()
-                if user:
-                    logger.info("got user: " + str(user.username))
-                    return user
-
-                logger.info("no favorite user set - trying to get first user")
-                user = session.query(User).first()
-                logger.info("got user: " + str(user.username))
-
-        if not user:
-            logger.error("User not found")
-            exit(1)
-
-        return user
-
-
-    def __get_keyring_pass(self, key: str) -> str | None:
-        pw = None
-        try:
-            pw = keyring.get_password("stupid", key)
-        except:
-            logger.warning("keyring not supported or unavailable, using unsecure alternative")
-            with dbSession(self.engine) as session:
-                res = session.query(SecretsFallback).filter(SecretsFallback.id == key).first()
-                if res:
-                    pw = res.value
-
-        if not pw:
-            logger.error("No password found, please set one with 'stupid users change_password'")
-
-        return pw
-
-
-    def __set_keyring_pass(self, key: str, val: str) -> None:
-        try:
-            keyring.set_password("stupid", key, val)
-        except:
-            logger.warning("keyring not supported or unavailable, using unsecure alternative")
-            with dbSession(self.engine) as session:
-                fb = SecretsFallback(id=key, value=val)
-                session.add(fb)
-                session.commit()
 
 
     def users_list(self):
-        with dbSession(self.engine) as session:
-            users = session.query(User).all()
+        users = self.core.get_users().items
 
         for u in users:
             print(u.username)
@@ -169,33 +116,12 @@ class CLI:
 
         makedirs(sync_dir, exist_ok=True)
 
-        user = User(username=username.strip(), base_url=url, sync_dir=sync_dir)
+        res = self.core.add_user(username, password, url, sync_dir)
+        if res.success:
+            print("User added successfully")
+        else:
+            print(f"User could not be added, got the following errors:\n{res.errors}")
 
-        with dbSession(self.engine) as session:
-            try:
-                session.add(user)
-                session.flush() # using flush here, we need user.id but do not want to commit, because get stud_id can fail
-
-                # login and get stud_id for user
-                with WebSessionManager(user, password) as wsm:
-                    nav = ApiNavigator(wsm, self.engine)
-                    user.stud_id = nav.get_user_info_via_session_token()
-                logger.info(user.stud_id)
-
-                session.commit()
-                session.refresh(user)
-
-                # now setting password so it is not orphaned on fail of stud_id
-                self.__set_keyring_pass(str(user.id), password)
-                check_pass = self.__get_keyring_pass(str(user.id))
-                if check_pass == password:
-                    logger.info("Password set successfully")
-
-                logger.info(f"Successfully added user {username}")
-
-            except Exception as e:
-                session.rollback()
-                logger.error(e)
 
     def users_change_password(self):
         if self.cmd.username:
@@ -204,32 +130,26 @@ class CLI:
             username = input("Username: ")
         password = getpass("New Password: ", )  # echo_char="*" for later python =< 3.14
 
-        with dbSession(self.engine) as session:
-            user = session.query(User).filter(User.username == username).first()
-            if user:
-                user_id = user.id
-            else:
-                logger.error("User not found!")
-                exit(1)
-
-        self.__set_keyring_pass(str(user_id), password)
-        check_pass = self.__get_keyring_pass(str(user_id))
-        if check_pass == password:
+        res = self.core.change_user_password(username, password)
+        if res.success == ResState.WIN:
             print("Password changed successfully")
+        else:
+            print(f"Password could not be changed, got the following errors:\n{res.errors}")
+
 
     def users_remove(self):
         pass
 
+    # TODO: is this used?
     def users_check_login(self):
-        user = self.__get_user()
+        user = self.core.__get_user()
 
         with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as session:
             session.__show_cookies()
             # nav = Navigator(self.engine, session, user)
 
     def users_set_favorite(self):
-        with dbSession(self.engine) as session:
-            all_users = session.query(User).all()
+        all_users: Sequence[User] = self.core.get_users().items
         print(tabulate(
             [[u.id, u.username, u.base_url, u.is_favorite] for u in all_users],
             headers=["ID", "Username", "URL", "Favorite"],
@@ -237,117 +157,60 @@ class CLI:
         ))
         user_id = int(input("ID of the user you want to favorite: "))
 
-        with dbSession(self.engine) as session:
-            session.execute(
-                update(User),
-                [{"id": u.id, "is_favorite": False} for u in all_users]
-            )
-            session.query(User).filter(User.id == user_id).update({"is_favorite": True})
-
-            session.commit()
+        usr = next((x for x in all_users if x.id == user_id), None)
+        if usr:
+            self.core.set_default_user(usr.username)
+        else:
+            logger.error("User not found!")
 
     def files_sync(self):
-        user = self.__get_user()
-        if self.cmd.here:
-            sync_dir = user.sync_dir
-            pwd = getcwd()
+        def course_progress(p: Progress[Course]) -> None:
+            print(f"now syncing: {p.item.name}")
 
-            if sync_dir == pwd:
-                print("Syncing all your files...")
-                with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as wsm:
-                    nav = ApiNavigator(wsm, self.engine)
-                    nav.sync_files()
-                exit()
-
-            elif not path.commonpath([sync_dir, pwd]) == sync_dir:
-                print("This directory is not inside your stupid folder")
-                exit(1)
-
-            directories = pwd.removeprefix(sync_dir+path.sep).split(path.sep)
-            directories.reverse()
-
-            for i in directories:
-                with dbSession(self.engine) as session:
-                    user = self.__get_user()
-                    course = session.query(Course).filter(Course.user_id == user.id).filter(Course.display_name == i or Course.name == i).first()
-                    if course:
-                        with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as wsm:
-                            nav = ApiNavigator(wsm, self.engine)
-                            nav.sync_files_by_course(course)
-                        exit()
-                    semesters = session.query(Semester).filter(Semester.user_id == user.id).all()
-                    for semester in semesters:
-                        if sanitize_filename(semester.name, replacement_text="_") == i:
-                            with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as wsm:
-                                nav = ApiNavigator(wsm, self.engine)
-                                nav.sync_files_by_semester(semester)
-                            exit()
-
-            print("Could not match this folder: ", pwd)
-            
-        else:
-
-            if self.cmd.all_courses:
-                with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as session:
-                    nav = ApiNavigator(session, self.engine)
-                    nav.sync_files(pre_gen_dir_no_file_download=self.cmd.pre_gen_dirs, sync_all_semesters=self.cmd.all_semesters)
-
+        def file_progress(p: Progress[File]) -> None:
+            if type(p.item) == str:
+                print_indent(f"{p.item}{' \u2713' if p.executed  else ''}", p.depth)
             else:
-                if self.cmd.courses:
-                    selected_c_ids = self.cmd.courses.split(",")
-                else:
-                    print("Since you have entered any courses you have to select them manually: ")
+                print_indent(f"{p.item.name} \u2713", p.depth)
 
-                    with dbSession(self.engine) as session:
-                        get_all_semesters = self.cmd.all_semesters
+        if self.cmd.here:
+            courses = self.core.get_courses_by_directory(getcwd()).items
 
-                        current_semester = self.__get_current_semester()
-                        if not current_semester:
-                            get_all_semesters = True
+        elif self.cmd.all_courses:
+            courses = None
 
-                        if get_all_semesters:
-                            all_courses = session.query(Course).filter(Course.user_id == user.id).order_by(asc(Course.name)).all()
-                            print("Courses of all Semesters:")
-                        else:
-                            print("Courses of your current Semester:")
-                            all_courses = session.query(Course).filter(Course.user_id == user.id).filter(Course.semester_id == current_semester.id).order_by(asc(Course.name)).all()
-                            
+        else:
+            if self.cmd.courses:
+                selected_c_ids = self.cmd.courses.split(",")
+            else:
+                print("Since you have entered any courses you have to select them manually: ")
 
-                        print_course_select(all_courses)
+                all_courses = self.core.get_courses(order_by=asc(Course.name), load_sem=True).items
 
-                    selected_c_ids = input("Select comma separated course IDs to sync e.g. '1,4,7': ").split(",")
+                print_course_select(all_courses)
 
-                with dbSession(self.engine) as session:
-                    selected_courses = session.query(Course).filter(Course.id.in_(selected_c_ids)).all()
+                selected_c_ids = input("Select comma separated course IDs to sync e.g. '1,4,7': ").split(",")
 
-                with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as session:
-                    nav = ApiNavigator(session, self.engine)
-                    for c in selected_courses:
-                        nav.sync_files_by_course(c, pre_gen_dir_no_file_download=self.cmd.pre_gen_dirs)
+            courses = self.core.get_courses(Course.id.in_(selected_c_ids)).items
+
+        self.core.sync_files(courses=courses, on_course_progress=course_progress, on_file_progress=file_progress)
 
     def courses_list(self):
-        user = self.__get_user()
-
-        with dbSession(self.engine) as session:
-            all_courses = session.query(Course).filter(Course.user_id == user.id).order_by(asc(Course.name)).all()
-            print_course_select(all_courses)
+        print_course_select(self.core.get_courses().items)
 
     def courses_sync(self):
-        user = self.__get_user()
+        self.core.sync_courses()
 
-        with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as session:
-            nav = ApiNavigator(session, self.engine)
-            nav.get_course_list_for_user()
+
 
     def semesters_list(self):
-        user = self.__get_user()
-        with dbSession(self.engine) as session:
-            semes = session.query(Semester).filter(Semester.user_id == user.id).all()
+        semes = self.core.get_semesters().items
         print(tabulate(
             [[s.id, s.name] for s in semes],
             headers=["ID", "Name",],
             tablefmt="rst"
         ))
+
     def semesters_sync(self):
         pass
         
