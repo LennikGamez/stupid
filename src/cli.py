@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from sqlalchemy import Engine, asc
 from tabulate import tabulate
 
+from constants import print_indent
 from core import StupidCore
 from models.files import File
 from models.runtime_types import ResState, Progress
@@ -167,7 +168,10 @@ class CLI:
             print(f"now syncing: {p.item.name}")
 
         def file_progress(p: Progress[File]) -> None:
-            print()
+            if type(p.item) == str:
+                print_indent(f"{p.item}{' \u2713' if p.executed  else ''}", p.depth)
+            else:
+                print_indent(f"{p.item.name} \u2713", p.depth)
 
         if self.cmd.here:
             courses = self.core.get_courses_by_directory(getcwd()).items
@@ -189,7 +193,7 @@ class CLI:
 
             courses = self.core.get_courses(Course.id.in_(selected_c_ids)).items
 
-        self.core.sync_files(courses=courses, on_course_progress=course_progress)
+        self.core.sync_files(courses=courses, on_course_progress=course_progress, on_file_progress=file_progress)
 
     def courses_list(self):
         print_course_select(self.core.get_courses().items)

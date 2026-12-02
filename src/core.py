@@ -6,6 +6,7 @@ import keyring
 from pathvalidate import sanitize_filename
 from sqlalchemy import Engine, update, true, select
 from sqlalchemy import case, ColumnElement
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session as DB_Session, selectinload
 
 from api_navigator import ApiNavigator
@@ -97,7 +98,7 @@ class StupidCore:
 
                 # login and get stud_id for user
                 with WebSessionManager(user, password) as wsm:
-                    nav = ApiNavigator(wsm, self.engine)
+                    nav = ApiNavigator(wsm)
                     user.stud_id = nav.get_user_info_via_session_token()
                 logger.info(user.stud_id)
 
@@ -198,10 +199,54 @@ class StupidCore:
             return BulkResult(success=ResState.FAIL, errors=[e])
 
     def sync_courses(self):
+        def __upsert_semester(semester: dict) -> ModelAddChangeResult[Semester]:
+            try:
+                sql_stmt = insert(Semester).values(
+                    semester).on_conflict_do_nothing(
+                    index_elements=["stud_id"],
+                ).returning(Semester)
+                session.execute(sql_stmt)
+                session.commit()
+                logger.info(
+                    f"Successfully inserted/updated 1 semester"
+                )
+                return ModelAddChangeResult(success=ResState.WIN)
+
+            except Exception as e:
+                session.rollback()
+                logger.error(e)
+                return ModelAddChangeResult(success=ResState.FAIL, errors=[e])
+
+        def __upsert_courses(courses: list[dict]) -> BulkResult[Course]:
+            try:
+                sql_stmt = insert(Course).values(courses)
+                sql_stmt = sql_stmt.on_conflict_do_update(
+                    index_elements=["user_id", "stud_id"],
+                    set_=dict(
+                        name=sql_stmt.excluded.name,
+                        semester_id=sql_stmt.excluded.semester_id,
+                    )
+                )
+                session.execute(sql_stmt)
+                session.commit()
+                logger.info(
+                    f"Successfully inserted/updated {len(courses)} courses"
+                )
+                return BulkResult(success=ResState.WIN)
+
+            except Exception as e:
+                session.rollback()
+                logger.error(e)
+                logger.error(e.args)
+                return BulkResult(success=ResState.FAIL, errors=[e])
+
         user = self.__get_user()
         with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as session:
-            nav = ApiNavigator(session, self.engine)
-            nav.get_course_list_for_user()
+            nav = ApiNavigator(session)
+            nav.get_course_list_for_user(
+                upsert_semester=__upsert_semester,
+                upsert_courses=__upsert_courses,
+            )
     # endregion
 
     # region File
@@ -248,6 +293,47 @@ class StupidCore:
                    on_file_progress: Callable[[Progress[File]], None] | None = None,
                    pre_gen_dirs: bool = False,
                    ) -> BulkResult[File]:
+        def __pre_update_files(files: list[dict]) -> BulkResult[File]:
+            with DB_Session(self.engine, expire_on_commit=False) as session:
+                try:
+                    sql_stmt = insert(File)
+                    sql_stmt = (
+                        sql_stmt
+                        .values(files)
+                        .on_conflict_do_update(
+                            index_elements=["course_id", "stud_id"],
+                            set_={
+                                "name": sql_stmt.excluded.name,
+                                "subdir": sql_stmt.excluded.subdir,
+                                "chdate": sql_stmt.excluded.chdate,
+                                "download_url": sql_stmt.excluded.download_url,
+                            }
+                        )
+                        .returning(File)
+                        .options(
+                            selectinload(File.course).selectinload(Course.user),
+                            selectinload(File.course).selectinload(Course.semester),
+                        )
+                    )
+                    res_files = session.scalars(sql_stmt, execution_options={"populate_existing": True}).all()
+                    session.commit()
+
+                    return BulkResult(success=ResState.WIN, items=res_files)
+
+                except Exception as e:
+                    session.rollback()
+                    logger.error(e)
+                    raise Exception("File insertion failed!", e)
+
+        def __mark_downloaded_file(file: File) -> ModelAddChangeResult[File]:
+
+            with DB_Session(self.engine) as session:
+                file = session.merge(file)
+                file.last_download_dt = file.chdate
+                session.commit()
+                return ModelAddChangeResult(success=ResState.WIN, item=file)
+
+
         user = self.__get_user()
         if not courses:
             if not semesters:
@@ -257,11 +343,15 @@ class StupidCore:
                 courses = session.scalars(select(Course).where(Course.semester_id.in_(semester_ids))).all()
 
         with WebSessionManager(user, self.__get_keyring_pass(str(user.id))) as session:
-            nav = ApiNavigator(session, self.engine)
+            nav = ApiNavigator(session)
             for c in courses:
                 if on_course_progress:
-                    on_course_progress(Progress(0, 0, c.name, False))
-                nav.sync_files_by_course(c, on_file_progress=on_file_progress, pre_gen_dir_no_file_download=pre_gen_dirs)
+                    on_course_progress(Progress(True, c))
+                nav.sync_files_by_course(c,
+                                         on_file_progress=on_file_progress,
+                                         files_pre_update=__pre_update_files,
+                                         file_mark_downloaded=__mark_downloaded_file,
+                                         pre_gen_dirs=pre_gen_dirs)
 
         return BulkResult(success=ResState.WIN)
     # endregion

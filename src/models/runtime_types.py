@@ -17,10 +17,10 @@ class ResState(enum.Enum):
 
 @dataclass
 class Progress[T: (File, Course, Semester)]:
-    step: int
-    total: int
-    item: T | None
-    error: Exception | None
+    executed: bool
+    item: T | str
+    depth: int = 0
+    error: Exception | None = None
 
 
 @dataclass
