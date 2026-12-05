@@ -6,10 +6,11 @@ from os import path, pardir, makedirs, getcwd
 from typing import Sequence
 from urllib.parse import urlparse
 
+from filelock import FileLock, Timeout
 from sqlalchemy import Engine, asc
 from tabulate import tabulate
 
-from constants import print_indent
+from constants import print_indent, stupid_sync_lock_path
 from core import StupidCore
 from models.files import File
 from models.runtime_types import ResState, Progress
@@ -217,41 +218,50 @@ class CLI:
 
     def run_cli(self):
         cmd = self.cmd
-        if cmd.cmd == "users":
-            if cmd.user_cmd == "list":
-                self.users_list()
 
-            elif cmd.user_cmd == "add":
-                self.users_add()
-            elif cmd.user_cmd == "change_password":
-                self.users_change_password()
+        lock = FileLock(stupid_sync_lock_path())
 
-            elif cmd.user_cmd == "remove":
-                self.users_remove()
+        try:
+            lock.acquire(blocking=False)
+        except Timeout:
+            print("Another stupid instance seems to be doing something important, please stand by...")
 
-            elif cmd.user_cmd == "check_login":
-                self.users_check_login()
+        with lock:
+            if cmd.cmd == "users":
+                if cmd.user_cmd == "list":
+                    self.users_list()
 
-            elif cmd.user_cmd == "set_favorite":
-                self.users_set_favorite()
+                elif cmd.user_cmd == "add":
+                    self.users_add()
+                elif cmd.user_cmd == "change_password":
+                    self.users_change_password()
+
+                elif cmd.user_cmd == "remove":
+                    self.users_remove()
+
+                elif cmd.user_cmd == "check_login":
+                    self.users_check_login()
+
+                elif cmd.user_cmd == "set_favorite":
+                    self.users_set_favorite()
 
 
-        elif cmd.cmd == "files":
-            if cmd.file_cmd == "sync":
-                self.files_sync()
+            elif cmd.cmd == "files":
+                if cmd.file_cmd == "sync":
+                    self.files_sync()
 
-        elif cmd.cmd == "courses":
-            if cmd.course_cmd == "list":
-                self.courses_list()
+            elif cmd.cmd == "courses":
+                if cmd.course_cmd == "list":
+                    self.courses_list()
 
-            if cmd.course_cmd == "sync":
-                self.courses_sync()
+                if cmd.course_cmd == "sync":
+                    self.courses_sync()
 
-        elif cmd.cmd == "semesters":
-            if cmd.semester_cmd == "list":
-                self.semesters_list()
+            elif cmd.cmd == "semesters":
+                if cmd.semester_cmd == "list":
+                    self.semesters_list()
 
-            elif cmd.semester_cmd == "sync":
-                self.semesters_sync()
+                elif cmd.semester_cmd == "sync":
+                    self.semesters_sync()
 
 

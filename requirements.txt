@@ -1,8 +1,10 @@
 # general
 platformdirs>=4.14.8
-tabulate>=0.10.0
 pathvalidate>=3.3.1
-pip-licenses>=5.5.5
+filelock>=4.3.3
+
+# cli
+tabulate>=0.10.0
 
 # web requests
 requests>=2.34.2
@@ -14,3 +16,6 @@ alembic>=1.20.1
 
 # securely save passwords
 keyring>=25.7.0
+
+# deployment (actions)
+pip-licenses>=5.5.5

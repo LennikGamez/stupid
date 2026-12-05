@@ -4,7 +4,7 @@ from os import environ as env
 from os import path, makedirs, pardir
 
 from pathvalidate import sanitize_filename, sanitize_filepath
-from platformdirs import user_data_dir
+from platformdirs import user_data_dir, user_runtime_dir
 
 logger = getLogger(__name__)
 
@@ -56,6 +56,19 @@ def get_app_dir() -> str:
 
     return pd_dir
 
+def get_runtime_dir() -> str:
+    debug_mode = env.get("DEBUG", default="True") == "True"
+
+    runtime_dir: str = user_runtime_dir(appname="stupid", appauthor="lennik") if not debug_mode else path.abspath(
+        path.join(path.dirname(path.realpath(__file__)), pardir, ".data", "runtime")
+    )
+
+    logger.info("Found the following runtime path: " + runtime_dir, )
+
+    return runtime_dir
+
+def stupid_sync_lock_path() -> str:
+    return path.join(get_runtime_dir(), "stupid.lock")
 
 def get_db_url() -> str:
     """
