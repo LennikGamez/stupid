@@ -1,10 +1,10 @@
 import unicodedata
 from logging import getLogger
-from os import environ as env
-from os import path, makedirs, pardir
+from os import path, makedirs, pardir, environ as env
 
 from pathvalidate import sanitize_filename, sanitize_filepath
 from platformdirs import user_data_dir, user_runtime_dir
+from urllib.parse import urljoin
 
 logger = getLogger(__name__)
 
@@ -17,12 +17,13 @@ EP_FILE_DIR_PAGE = "/dispatch.php/course/files?cid="
 EP_FILE_FLAT_PAGE = "/dispatch.php/course/files/flat?cid="
 EP_DOWNLOAD_NEWEST_FILES = "/dispatch.php/course/files/newest_files?cid="
 
-API_VERSION = "/jsonapi.php/v1"
-USER_INFO = path.join(API_VERSION, "users/me")
-ROOT_FOLDER_FOLDERS = lambda course_id, page_limit: path.join(API_VERSION, f"courses/{course_id}/folders?page[limit]={page_limit}")
-FILE_REFS_FLAT = lambda course_id, page_limit: path.join(API_VERSION, f"courses/{course_id}/file-refs?page[limit]={page_limit}")
-COURSE_LIST = lambda user_id: path.join(API_VERSION, f"users/{user_id}/courses")
-SEMESTER_LIST = path.join(API_VERSION, "semesters")
+API_VERSION = "/jsonapi.php/v1/"
+USER_INFO = urljoin(API_VERSION, "users/me")
+ROOT_FOLDER_FOLDERS = lambda course_id, page_limit: urljoin(API_VERSION, f"courses/{course_id}/folders?page[limit]={page_limit}")
+FILE_REFS_FLAT = lambda course_id, page_limit: urljoin(API_VERSION, f"courses/{course_id}/file-refs?page[limit]={page_limit}")
+COURSE_LIST = lambda user_id: urljoin(API_VERSION, f"users/{user_id}/courses")
+SEMESTER_LIST = urljoin(API_VERSION, "semesters")
+
 
 def safe_filename(name: str) -> str:
     name = unicodedata.normalize("NFC", name)

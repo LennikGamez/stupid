@@ -1,9 +1,6 @@
 import logging
 from datetime import datetime
 from typing import Callable, Sequence
-
-from sqlalchemy import inspect
-
 from models.courses import Course
 from models.runtime_types import BulkResult, Progress, ModelAddChangeResult
 from models.semesters import Semester
@@ -46,7 +43,7 @@ class ApiNavigator:
 
     def get_course_list_for_user(self,
                                     get_db_semesters: Callable[[], BulkResult[Semester]],
-                                    upsert_semester: Callable[[dict], BulkResult[Semester]],
+                                    upsert_semester: Callable[[dict], ModelAddChangeResult[Semester]],
                                     upsert_courses: Callable[[list[dict]], BulkResult[Course]],
                                  ):
         if self.wsm.user.stud_id is None:

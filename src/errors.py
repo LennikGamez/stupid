@@ -1,6 +1,3 @@
-from argparse import Namespace
-
-
 class NoUserFoundError(Exception):
     def __init__(self):
         super().__init__("did not get a user and no favorite user specified")
