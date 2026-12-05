@@ -80,7 +80,7 @@ class WebSessionManager:
 
     def session_login(self) -> bool:
         
-        tk_success, (tk_sec, tk_login) = tk_success, (tk_sec, tk_login) = self.__extract_sec_token_from_loginpage()
+        tk_success, (tk_sec, tk_login) = self.__extract_sec_token_from_loginpage()
 
         if not tk_success: return False
 
