@@ -1,12 +1,14 @@
 import logging
 from datetime import datetime
+from os import path, makedirs
 from typing import Callable, Sequence
+
+from constants import SEMESTER_LIST, USER_INFO, ROOT_FOLDER_FOLDERS, get_path_level, COURSE_LIST, FILE_REFS_FLAT
 from models.courses import Course
+from models.files import File
 from models.runtime_types import BulkResult, Progress, ModelAddChangeResult
 from models.semesters import Semester
-from models.files import File
 from web_session_manager import WebSessionManager
-from constants import *
 
 logger = logging.getLogger(__name__)
 

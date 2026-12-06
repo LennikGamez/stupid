@@ -1,10 +1,12 @@
 import pickle
+from logging import getLogger
+from os import path
 from urllib.parse import urljoin
 
 import requests as r
 from bs4 import BeautifulSoup
 
-from constants import *
+from constants import get_app_dir, EP_LOGIN, USER_INFO
 from models.users import User
 
 logger = getLogger(__name__)
